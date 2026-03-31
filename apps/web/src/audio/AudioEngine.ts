@@ -1,5 +1,6 @@
 // Singleton Web Audio API engine for multi-track DAW playback.
-// Export the module-level `audioEngine` instance — never instantiate per component.
+// Uses HTMLAudioElement + MediaElementSourceNode for streaming playback
+// (no need to download entire files into memory).
 
 import { useTransportStore } from "@/stores/transportStore";
 import { useMixerStore } from "@/stores/mixerStore";
@@ -8,24 +9,22 @@ function dbToGain(db: number): number {
   return Math.pow(10, db / 20);
 }
 
-// Pan value from mixer store is -100 to +100; StereoPannerNode expects -1 to +1.
 function panToLinear(pan: number): number {
   return Math.max(-1, Math.min(1, pan / 100));
 }
 
 interface TrackNodes {
-  source: AudioBufferSourceNode | null;
+  audio: HTMLAudioElement;
+  source: MediaElementAudioSourceNode;
   gain: GainNode;
   panner: StereoPannerNode;
-  buffer: AudioBuffer | null;
+  loaded: boolean;
 }
 
 class AudioEngine {
   private context: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private tracks: Map<string, TrackNodes> = new Map();
-  private startTime = 0;   // AudioContext time when playback last started
-  private offsetTime = 0;  // Transport position at last play/seek
   private rafId: number | null = null;
   private playing = false;
 
@@ -41,47 +40,74 @@ class AudioEngine {
   async loadTrack(id: string, url: string): Promise<void> {
     const ctx = this.ensureContext();
 
-    let buffer: AudioBuffer;
-    try {
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-      const arrayBuffer = await response.arrayBuffer();
-      buffer = await ctx.decodeAudioData(arrayBuffer);
-    } catch (err) {
-      console.error(`AudioEngine: failed to load track ${id}:`, err);
-      return;
-    }
-
     // Tear down existing nodes for this track if reloading
     const existing = this.tracks.get(id);
     if (existing) {
-      try { existing.source?.stop(); } catch { /* already ended */ }
-      existing.source?.disconnect();
+      existing.audio.pause();
+      existing.audio.src = "";
+      existing.source.disconnect();
       existing.gain.disconnect();
       existing.panner.disconnect();
     }
 
+    const audio = new Audio();
+    audio.crossOrigin = "anonymous";
+    audio.preload = "auto";
+
     const gain = ctx.createGain();
     const panner = ctx.createStereoPanner();
+    const source = ctx.createMediaElementSource(audio);
+    source.connect(gain);
     gain.connect(panner);
     panner.connect(this.masterGain!);
 
-    this.tracks.set(id, { source: null, gain, panner, buffer });
+    const trackNodes: TrackNodes = { audio, source, gain, panner, loaded: false };
+    this.tracks.set(id, trackNodes);
 
     // Apply current mixer state
-    const mixerTracks = useMixerStore.getState().tracks;
-    const mixerState = mixerTracks[id];
+    const mixerState = useMixerStore.getState().tracks[id];
     if (mixerState) {
       const effectiveMute = useMixerStore.getState().getEffectiveMute(id);
       gain.gain.value = effectiveMute ? 0 : dbToGain(mixerState.volume_db);
       panner.pan.value = panToLinear(mixerState.pan);
     }
 
-    // Extend global duration to the longest track
-    const transportStore = useTransportStore.getState();
-    if (buffer.duration > transportStore.duration) {
-      transportStore.setDuration(buffer.duration);
-    }
+    // Load the audio
+    return new Promise<void>((resolve) => {
+      audio.addEventListener("canplaythrough", () => {
+        trackNodes.loaded = true;
+        // Extend global duration to the longest track
+        if (audio.duration && isFinite(audio.duration)) {
+          const transportStore = useTransportStore.getState();
+          if (audio.duration > transportStore.duration) {
+            transportStore.setDuration(audio.duration);
+          }
+        }
+        resolve();
+      }, { once: true });
+
+      audio.addEventListener("error", () => {
+        console.error(`AudioEngine: failed to load track ${id}:`, audio.error);
+        resolve(); // Don't block other tracks
+      }, { once: true });
+
+      // Timeout fallback — don't wait forever
+      setTimeout(() => {
+        if (!trackNodes.loaded) {
+          trackNodes.loaded = true; // Mark as ready even if not fully buffered
+          if (audio.duration && isFinite(audio.duration)) {
+            const transportStore = useTransportStore.getState();
+            if (audio.duration > transportStore.duration) {
+              transportStore.setDuration(audio.duration);
+            }
+          }
+          resolve();
+        }
+      }, 10000);
+
+      audio.src = url;
+      audio.load();
+    });
   }
 
   async play(): Promise<void> {
@@ -92,23 +118,24 @@ class AudioEngine {
       await ctx.resume();
     }
 
-    this.startTime = ctx.currentTime;
     this.playing = true;
 
+    const playPromises: Promise<void>[] = [];
     for (const [id, track] of this.tracks) {
-      if (!track.buffer) continue;
-      if (this.offsetTime >= track.buffer.duration) continue;
-
-      const source = ctx.createBufferSource();
-      source.buffer = track.buffer;
-      source.connect(track.gain);
-      source.start(0, this.offsetTime);
-      track.source = source;
+      if (!track.loaded) continue;
 
       const effectiveMute = useMixerStore.getState().getEffectiveMute(id);
       const mixerState = useMixerStore.getState().tracks[id];
       track.gain.gain.value = effectiveMute ? 0 : (mixerState ? dbToGain(mixerState.volume_db) : 1);
+
+      playPromises.push(
+        track.audio.play().catch((err) => {
+          console.error(`AudioEngine: play failed for track ${id}:`, err);
+        })
+      );
     }
+
+    await Promise.all(playPromises);
 
     useTransportStore.getState().play();
     this.startRaf();
@@ -117,52 +144,37 @@ class AudioEngine {
   pause(): void {
     if (!this.playing) return;
 
-    this.offsetTime = this.getCurrentPosition();
-
     for (const track of this.tracks.values()) {
-      try { track.source?.stop(); } catch { /* already ended */ }
-      track.source?.disconnect();
-      track.source = null;
+      track.audio.pause();
     }
 
     this.playing = false;
     this.stopRaf();
     useTransportStore.getState().pause();
-    useTransportStore.getState().setCurrentTime(this.offsetTime);
+    useTransportStore.getState().setCurrentTime(this.getCurrentPosition());
   }
 
   stop(): void {
     for (const track of this.tracks.values()) {
-      try { track.source?.stop(); } catch { /* already ended */ }
-      track.source?.disconnect();
-      track.source = null;
+      track.audio.pause();
+      track.audio.currentTime = 0;
     }
 
     this.playing = false;
-    this.offsetTime = 0;
     this.stopRaf();
     useTransportStore.getState().stop();
   }
 
   seek(time: number): void {
-    const wasPlaying = this.playing;
+    const seekTime = Math.max(0, time);
 
-    if (wasPlaying) {
-      for (const track of this.tracks.values()) {
-        try { track.source?.stop(); } catch { /* already ended */ }
-        track.source?.disconnect();
-        track.source = null;
+    for (const track of this.tracks.values()) {
+      if (isFinite(track.audio.duration) && seekTime <= track.audio.duration) {
+        track.audio.currentTime = seekTime;
       }
-      this.playing = false;
-      this.stopRaf();
     }
 
-    this.offsetTime = Math.max(0, time);
-    useTransportStore.getState().seek(this.offsetTime);
-
-    if (wasPlaying) {
-      void this.play();
-    }
+    useTransportStore.getState().seek(seekTime);
   }
 
   setVolume(trackId: string, db: number): void {
@@ -192,7 +204,6 @@ class AudioEngine {
   }
 
   setSolo(_trackId: string, _solo: boolean): void {
-    // Re-evaluate effective mute for every track
     for (const [id, track] of this.tracks) {
       const effectiveMute = useMixerStore.getState().getEffectiveMute(id);
       const mixerState = useMixerStore.getState().tracks[id];
@@ -201,8 +212,13 @@ class AudioEngine {
   }
 
   private getCurrentPosition(): number {
-    if (!this.context || !this.playing) return this.offsetTime;
-    return this.offsetTime + (this.context.currentTime - this.startTime);
+    // Use the first loaded track's currentTime as the reference
+    for (const track of this.tracks.values()) {
+      if (track.loaded) {
+        return track.audio.currentTime;
+      }
+    }
+    return 0;
   }
 
   private startRaf(): void {
@@ -234,6 +250,12 @@ class AudioEngine {
 
   dispose(): void {
     this.stop();
+    for (const track of this.tracks.values()) {
+      track.audio.src = "";
+      track.source.disconnect();
+      track.gain.disconnect();
+      track.panner.disconnect();
+    }
     this.tracks.clear();
     void this.context?.close();
     this.context = null;

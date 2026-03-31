@@ -21,7 +21,9 @@ logger = logging.getLogger(__name__)
 # Graceful import of heavy dependencies
 # ---------------------------------------------------------------------------
 try:
-    import demucs.api  # type: ignore[import]
+    import torch  # type: ignore[import]
+    from demucs.separate import load_track, apply_model, save_audio  # type: ignore[import]
+    from demucs.pretrained import get_model  # type: ignore[import]
 
     DEMUCS_AVAILABLE = True
     logger.info("Demucs is available — using real stem separation")
@@ -82,15 +84,20 @@ def separate(input_path: str | Path, output_dir: str | Path) -> SeparationResult
 def _separate_real(input_path: Path, output_dir: Path) -> SeparationResult:
     logger.info("Separating (real/demucs) %s -> %s", input_path, output_dir)
 
-    separator = demucs.api.Separator(model="htdemucs", device="cpu")
-    _, separated = separator.separate_audio_file(str(input_path))
+    model = get_model("htdemucs")
+    model.eval()
+
+    wav = load_track(str(input_path), model.audio_channels, model.samplerate)
+
+    with torch.no_grad():
+        sources = apply_model(model, wav[None], device="cpu")[0]
 
     stems: dict[str, Path] = {}
-    for stem_name, tensor in separated.items():
+    for idx, stem_name in enumerate(model.sources):
         out_path = output_dir / f"{stem_name}.wav"
-        demucs.api.save_audio(tensor, str(out_path), samplerate=separator.samplerate)
+        save_audio(sources[idx], str(out_path), samplerate=model.samplerate)
         stems[stem_name] = out_path
-        logger.debug("Wrote stem %s -> %s", stem_name, out_path)
+        logger.info("Wrote stem %s -> %s", stem_name, out_path)
 
     return SeparationResult(stems=stems)
 
@@ -101,27 +108,61 @@ def _separate_real(input_path: Path, output_dir: Path) -> SeparationResult:
 
 
 def _separate_mock(input_path: Path, output_dir: Path) -> SeparationResult:
-    """Copy the original file (or generate silence) into stem paths."""
-    logger.info("Separating (mock) %s -> %s", input_path, output_dir)
+    """Create pseudo-stems by frequency-band splitting the original audio.
+
+    Without Demucs we can't do real source separation, but we can split
+    the audio into frequency bands so each "stem" contains audible content
+    and the DAW playback actually produces sound.
+    """
+    logger.info("Separating (mock/frequency-split) %s -> %s", input_path, output_dir)
     stems: dict[str, Path] = {}
 
+    if SOUNDFILE_AVAILABLE:
+        try:
+            from scipy.signal import butter, sosfilt  # type: ignore[import]
+
+            data, sr = sf.read(str(input_path), dtype="float32", always_2d=True)
+
+            # Define frequency bands for each pseudo-stem
+            # bass: 0-250 Hz, drums: 250-2000 Hz, vocals: 2000-8000 Hz, other: 8000+ Hz
+            bands: dict[str, tuple[str, list[float]]] = {
+                "bass": ("lowpass", [250]),
+                "drums": ("bandpass", [250, 2000]),
+                "vocals": ("bandpass", [2000, 8000]),
+                "other": ("highpass", [8000]),
+            }
+
+            nyq = sr / 2.0
+            for stem_name in STEM_NAMES:
+                out_path = output_dir / f"{stem_name}.wav"
+                btype, freqs = bands[stem_name]
+
+                # Normalise frequencies to Nyquist
+                norm_freqs = [min(f / nyq, 0.99) for f in freqs]
+
+                try:
+                    sos = butter(4, norm_freqs, btype=btype, output="sos")
+                    # Filter each channel
+                    filtered = np.column_stack([
+                        sosfilt(sos, data[:, ch]) for ch in range(data.shape[1])
+                    ]).astype(np.float32)
+                    sf.write(str(out_path), filtered, sr)
+                except Exception as exc:
+                    logger.warning("Filter failed for %s (%s), copying original", stem_name, exc)
+                    shutil.copy2(input_path, out_path)
+
+                stems[stem_name] = out_path
+                logger.debug("Mock stem %s -> %s", stem_name, out_path)
+
+            return SeparationResult(stems=stems)
+        except ImportError:
+            logger.warning("scipy not available for frequency splitting, copying original")
+
+    # Fallback: copy the original file to each stem
     for stem_name in STEM_NAMES:
         out_path = output_dir / f"{stem_name}.wav"
-
-        if SOUNDFILE_AVAILABLE:
-            _write_silence_wav(out_path, duration_s=10.0, sr=44100)
-        else:
-            # Last resort: just copy the original file
-            shutil.copy2(input_path, out_path)
-
+        shutil.copy2(input_path, out_path)
         stems[stem_name] = out_path
-        logger.debug("Mock stem %s -> %s", stem_name, out_path)
+        logger.debug("Mock stem %s -> %s (copy)", stem_name, out_path)
 
     return SeparationResult(stems=stems)
-
-
-def _write_silence_wav(path: Path, duration_s: float, sr: int) -> None:
-    """Write a silent WAV file of `duration_s` seconds at `sr` Hz."""
-    n_samples = int(sr * duration_s)
-    silence = np.zeros((n_samples, 2), dtype=np.float32)  # stereo
-    sf.write(str(path), silence, sr, subtype="PCM_16")
