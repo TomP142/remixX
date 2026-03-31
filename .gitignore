@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Build
+.next/
+.turbo/
+dist/
+*.egg-info/
+
+# Environment
+.env
+.env.local
+
+# Storage
+storage/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# AI Models
+models/
+
+# Logs
+*.log
+celery*.pid
+
+# QA screenshots
+qa-screenshots/

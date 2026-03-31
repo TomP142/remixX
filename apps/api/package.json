@@ -1,0 +1,8 @@
+{
+  "name": "@remixx/api",
+  "private": true,
+  "scripts": {
+    "dev": "cd $(dirname $(realpath package.json)) && uvicorn src.main:app --reload --host 0.0.0.0 --port 8000",
+    "lint": "ruff check src/ && ruff format --check src/"
+  }
+}
