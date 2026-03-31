@@ -51,8 +51,10 @@ export type PipelineStage =
   | "analyzing"
   | "separating"
   | "generating_waveforms"
+  | "planning"
   | "remixing"
   | "evaluating"
+  | "iterating"
   | "complete"
   | "failed";
 
@@ -60,4 +62,41 @@ export interface PipelineMessage {
   stage: PipelineStage;
   progress: number;
   message: string;
+}
+
+export interface Evaluation {
+  id: string;
+  project_id: string;
+  iteration: number;
+  objective_scores: Record<string, number> | null;
+  subjective_scores: Record<string, number> | null;
+  feedback: string | null;
+  passed: boolean;
+}
+
+export interface RemixPlan {
+  id: string;
+  project_id: string;
+  iteration: number;
+  plan_json: {
+    target_bpm: number;
+    target_key: string | null;
+    genre: string;
+    per_stem_transforms: Record<string, {
+      effects: Array<{ type: string; params: Record<string, number> }>;
+      volume_db: number;
+      time_stretch: boolean;
+      pitch_shift_semitones: number;
+    }>;
+    generate_parts: Array<{
+      name: string;
+      prompt: string;
+      duration_seconds: number;
+      volume_db: number;
+    }>;
+  };
+}
+
+export interface RemixRequest {
+  prompt?: string;
 }

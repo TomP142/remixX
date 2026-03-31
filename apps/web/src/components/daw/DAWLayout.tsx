@@ -1,11 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { api } from "@/lib/api";
 import { useMixerStore } from "@/stores/mixerStore";
+import { usePipelineStore } from "@/stores/pipelineStore";
 import { audioEngine } from "@/audio/AudioEngine";
 import TransportControls from "./TransportControls";
 import TrackRow from "./Track";
+import RemixPanel from "./RemixPanel";
+import IterationLog from "./IterationLog";
 import type { Track, Project } from "@/types";
 
 interface DAWLayoutProps {
@@ -18,49 +21,59 @@ export default function DAWLayout({ project }: DAWLayoutProps) {
   const [error, setError] = useState<string | null>(null);
 
   const initTracks = useMixerStore((s) => s.initTracks);
+  const pipelineStage = usePipelineStore((s) => s.stage);
 
-  useEffect(() => {
-    let cancelled = false;
+  const loadTracks = useCallback(async (projectId: string) => {
+    setLoading(true);
+    setError(null);
 
-    async function load() {
-      setLoading(true);
-      setError(null);
+    try {
+      const fetchedTracks = await api.fetchTracks(projectId);
 
-      try {
-        const fetchedTracks = await api.fetchTracks(project.id);
-        if (cancelled) return;
+      setTracks(fetchedTracks);
+      initTracks(fetchedTracks);
 
-        setTracks(fetchedTracks);
+      // Stop any existing playback before loading new audio
+      audioEngine.stop();
 
-        // Initialise mixer store with per-track defaults from the API
-        initTracks(fetchedTracks);
-
-        // Load audio into the engine in parallel
-        await Promise.all(
-          fetchedTracks.map((track) =>
-            audioEngine.loadTrack(
-              track.id,
-              api.getAudioUrl(project.id, track.id),
-            ),
+      await Promise.all(
+        fetchedTracks.map((track) =>
+          audioEngine.loadTrack(
+            track.id,
+            api.getAudioUrl(projectId, track.id),
           ),
-        );
-      } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load tracks");
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
+        ),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load tracks");
+    } finally {
+      setLoading(false);
     }
+  }, [initTracks]);
 
-    void load();
+  // Initial load
+  useEffect(() => {
+    void loadTracks(project.id);
 
     return () => {
-      cancelled = true;
-      // Stop playback when DAW unmounts
       audioEngine.stop();
     };
-  }, [project.id, initTracks]);
+  }, [project.id, loadTracks]);
+
+  // Re-fetch tracks when a remix completes
+  useEffect(() => {
+    if (pipelineStage === "complete") {
+      void loadTracks(project.id);
+    }
+  }, [pipelineStage, project.id, loadTracks]);
+
+  const handleRemixStarted = useCallback(() => {
+    // Pipeline store will update via WebSocket; project page handles status polling
+  }, []);
+
+  // Group tracks by type for visual separation
+  const stemTracks = tracks.filter((t) => t.type === "stem" || t.type === "original");
+  const remixTracks = tracks.filter((t) => t.type === "processed" || t.type === "generated");
 
   if (loading) {
     return (
@@ -93,12 +106,48 @@ export default function DAWLayout({ project }: DAWLayoutProps) {
       {/* Sticky transport bar */}
       <TransportControls project={project} />
 
+      {/* Remix panel — collapsible, above track list */}
+      <RemixPanel projectId={project.id} onRemixStarted={handleRemixStarted} />
+
       {/* Track list */}
-      <div className="flex flex-col divide-y-0">
-        {tracks.map((track) => (
-          <TrackRow key={track.id} track={track} projectId={project.id} />
-        ))}
+      <div className="flex flex-col">
+        {/* Original / stem tracks */}
+        {stemTracks.length > 0 && (
+          <>
+            {remixTracks.length > 0 && (
+              <div className="flex items-center gap-2 bg-zinc-950/40 px-4 py-1.5">
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-600">
+                  Original Stems
+                </span>
+              </div>
+            )}
+            <div className="flex flex-col divide-y-0">
+              {stemTracks.map((track) => (
+                <TrackRow key={track.id} track={track} projectId={project.id} />
+              ))}
+            </div>
+          </>
+        )}
+
+        {/* Processed / generated tracks */}
+        {remixTracks.length > 0 && (
+          <>
+            <div className="flex items-center gap-2 border-t border-zinc-800 bg-zinc-950/40 px-4 py-1.5">
+              <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-600">
+                Remixed Tracks
+              </span>
+            </div>
+            <div className="flex flex-col divide-y-0">
+              {remixTracks.map((track) => (
+                <TrackRow key={track.id} track={track} projectId={project.id} />
+              ))}
+            </div>
+          </>
+        )}
       </div>
+
+      {/* Iteration log — collapsible, below track list */}
+      <IterationLog projectId={project.id} />
     </div>
   );
 }

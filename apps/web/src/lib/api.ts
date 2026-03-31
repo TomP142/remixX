@@ -1,4 +1,4 @@
-import type { Project, Track, WaveformData } from "@/types";
+import type { Project, Track, WaveformData, Evaluation, RemixPlan } from "@/types";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -39,5 +39,29 @@ export const api = {
 
   getAudioUrl(projectId: string, trackId: string): string {
     return `${API_URL}/api/projects/${projectId}/tracks/${trackId}/audio`;
+  },
+
+  async startRemix(projectId: string, prompt?: string): Promise<{ task_id: string; message: string }> {
+    const body: Record<string, string> = {};
+    if (prompt) body.prompt = prompt;
+    const res = await fetch(`${API_URL}/api/projects/${projectId}/remix`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`Failed to start remix: ${res.statusText}`);
+    return res.json() as Promise<{ task_id: string; message: string }>;
+  },
+
+  async fetchEvaluations(projectId: string): Promise<Evaluation[]> {
+    const res = await fetch(`${API_URL}/api/projects/${projectId}/evaluations`);
+    if (!res.ok) throw new Error(`Failed to fetch evaluations: ${res.statusText}`);
+    return res.json() as Promise<Evaluation[]>;
+  },
+
+  async fetchRemixPlan(projectId: string): Promise<RemixPlan> {
+    const res = await fetch(`${API_URL}/api/projects/${projectId}/remix-plan`);
+    if (!res.ok) throw new Error(`Failed to fetch remix plan: ${res.statusText}`);
+    return res.json() as Promise<RemixPlan>;
   },
 };

@@ -9,8 +9,10 @@ const STAGE_LABELS: Record<PipelineStage, string> = {
   analyzing: "Analyzing audio",
   separating: "Separating stems",
   generating_waveforms: "Generating waveforms",
-  remixing: "Remixing",
-  evaluating: "Evaluating",
+  planning: "Planning remix",
+  remixing: "Applying effects & generating",
+  evaluating: "Evaluating quality",
+  iterating: "Iterating (improving)",
   complete: "Complete",
   failed: "Failed",
 };
@@ -20,8 +22,10 @@ const STAGE_ORDER: PipelineStage[] = [
   "analyzing",
   "separating",
   "generating_waveforms",
+  "planning",
   "remixing",
   "evaluating",
+  "iterating",
   "complete",
 ];
 

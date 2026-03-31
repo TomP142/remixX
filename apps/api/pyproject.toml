@@ -29,6 +29,15 @@ dependencies = [
 dev = [
     "ruff",
 ]
+# AI remix engine — install these to unlock real processing modes.
+# All services fall back to mock mode gracefully when these are absent.
+ai = [
+    "anthropic>=0.25",          # LLM remix planning + evaluation
+    "pedalboard>=0.9",          # Audio effects (reverb, compressor, eq, etc.)
+    "librosa>=0.10",            # BPM detection, time-stretch, pitch-shift
+    "transformers>=4.40",       # MusicGen audio generation
+    "torch>=2.2",               # Required by transformers/MusicGen
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src"]

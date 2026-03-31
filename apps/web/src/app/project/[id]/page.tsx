@@ -36,10 +36,18 @@ const STATUS_COLORS: Record<ProjectStatus, string> = {
   failed: "bg-red-900/40 text-red-300 border-red-700",
 };
 
+// Statuses where the pipeline is actively processing (show progress UI)
 const PROCESSING_STATUSES: ProjectStatus[] = [
   "uploading",
   "analyzing",
   "separating",
+  "planning",
+  "remixing",
+  "evaluating",
+];
+
+// Statuses where a remix is in flight (project went back to processing after completing)
+const REMIX_PROCESSING_STATUSES: ProjectStatus[] = [
   "planning",
   "remixing",
   "evaluating",
@@ -132,6 +140,9 @@ export default function ProjectPage({ params }: PageProps) {
 
   if (!currentProject) return null;
 
+  // A remix is in flight when the project has gone back to processing after being complete
+  const isRemixInProgress = REMIX_PROCESSING_STATUSES.includes(currentProject.status);
+
   return (
     <main className="flex flex-1 flex-col px-4 py-10 max-w-5xl mx-auto w-full gap-8">
       {/* Header */}
@@ -197,6 +208,7 @@ export default function ProjectPage({ params }: PageProps) {
 
       {/* Main content area */}
       {currentProject.status === "complete" ? (
+        // DAW view — RemixPanel is integrated inside DAWLayout
         <DAWLayout project={currentProject} />
       ) : currentProject.status === "failed" ? (
         <div className="flex flex-col items-center justify-center gap-4 rounded-2xl border border-red-900/50 bg-red-950/20 px-8 py-20 text-center">
@@ -205,7 +217,15 @@ export default function ProjectPage({ params }: PageProps) {
             Something went wrong while processing your track. Please try again.
           </p>
         </div>
+      ) : isRemixInProgress ? (
+        // Remix triggered from a complete project — show progress overlay alongside DAW
+        <div className="flex flex-col gap-4">
+          <div className="rounded-2xl border border-violet-800/40 bg-violet-950/20 px-6 py-4">
+            <PipelineProgress />
+          </div>
+        </div>
       ) : (
+        // Initial processing (upload → stems → waveforms)
         <div className="flex flex-col gap-6 rounded-2xl border border-zinc-800 bg-zinc-900/50 px-8 py-10">
           <PipelineProgress />
         </div>
