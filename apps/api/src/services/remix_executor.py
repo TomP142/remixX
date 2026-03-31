@@ -66,10 +66,16 @@ except ImportError:
     logger.warning("librosa not installed — time-stretch/pitch-shift running in MOCK mode")
 
 try:
+    import torch  # type: ignore[import]
     from transformers import AutoProcessor, MusicgenForConditionalGeneration  # type: ignore[import]
 
-    MUSICGEN_AVAILABLE = True
-    logger.info("transformers/MusicGen available — real audio generation enabled")
+    # Only enable MusicGen on GPU — CPU inference is impractically slow
+    _has_gpu = torch.cuda.is_available() or (hasattr(torch.backends, "mps") and torch.backends.mps.is_available())
+    MUSICGEN_AVAILABLE = _has_gpu
+    if MUSICGEN_AVAILABLE:
+        logger.info("MusicGen available with GPU — real audio generation enabled")
+    else:
+        logger.info("MusicGen installed but no GPU — using mock audio generation (much faster)")
 except ImportError:
     MUSICGEN_AVAILABLE = False
     logger.warning("transformers not installed — audio generation running in MOCK mode")

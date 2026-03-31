@@ -188,9 +188,10 @@ def _analyze_real(file_path: Path) -> AnalysisResult:
     y, sr = librosa.load(str(file_path), sr=None, mono=True)
     duration = float(librosa.get_duration(y=y, sr=sr))
 
-    # BPM
+    # BPM — newer librosa returns an ndarray for tempo
     tempo, _ = librosa.beat.beat_track(y=y, sr=sr)
-    bpm = round(float(tempo), 2)
+    import numpy as np
+    bpm = round(float(np.atleast_1d(tempo)[0]), 2)
 
     # Key
     key = _real_key(y, sr)

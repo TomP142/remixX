@@ -170,7 +170,7 @@ def _objective_real(remix_path: Path, plan: dict[str, Any]) -> dict[str, float]:
     target_bpm = float(plan.get("target_bpm", 120.0))
     try:
         tempo_arr, _ = librosa.beat.beat_track(y=y, sr=sr)
-        detected_bpm = float(tempo_arr)
+        detected_bpm = float(np.atleast_1d(tempo_arr)[0])
     except Exception:
         detected_bpm = target_bpm
 
