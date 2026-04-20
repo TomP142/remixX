@@ -12,7 +12,9 @@ class Settings(BaseSettings):
     # Optional — set to enable real LLM-based planning and evaluation.
     ANTHROPIC_API_KEY: str | None = None
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=("../../.env", ".env"), env_file_encoding="utf-8", extra="ignore"
+    )
 
 
 settings = Settings()

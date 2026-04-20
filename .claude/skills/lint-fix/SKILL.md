@@ -12,7 +12,7 @@ Run all linters and formatters across the remixX monorepo.
 ## Frontend (apps/web/)
 
 ```bash
-cd /Users/tomp/Development/remixX/apps/web
+cd apps/web
 npx next lint --fix 2>&1
 npx prettier --write "src/**/*.{ts,tsx,js,json,css}" 2>&1
 npx tsc --noEmit 2>&1
@@ -21,7 +21,7 @@ npx tsc --noEmit 2>&1
 ## Backend (apps/api/)
 
 ```bash
-cd /Users/tomp/Development/remixX/apps/api
+cd apps/api && source .venv/Scripts/activate
 python -m ruff check --fix src/ 2>&1
 python -m ruff format src/ 2>&1
 python -m mypy src/ 2>&1

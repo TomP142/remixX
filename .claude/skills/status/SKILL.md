@@ -13,7 +13,7 @@ Check the current state of the remixX project.
 
 Check if dev services are running:
 ```bash
-!`docker compose -f /Users/tomp/Development/remixX/docker-compose.yml ps --format "table {{.Name}}\t{{.Status}}" 2>/dev/null || echo "Docker Compose: not running"`
+!`docker compose ps --format "table {{.Name}}\t{{.Status}}" 2>/dev/null || echo "Docker Compose: not running"`
 ```
 ```bash
 !`curl -s -o /dev/null -w "API (localhost:8000): %{http_code}" http://localhost:8000/health 2>/dev/null || echo "API (localhost:8000): not running"`
@@ -25,7 +25,7 @@ Check if dev services are running:
 ## Recent Changes
 
 ```bash
-!`cd /Users/tomp/Development/remixX && git log --oneline -10 2>/dev/null || echo "No git history yet"`
+!`git log --oneline -10 2>/dev/null || echo "No git history yet"`
 ```
 
 ## File Counts

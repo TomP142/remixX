@@ -31,13 +31,28 @@ export default function DAWLayout({ project }: DAWLayoutProps) {
       const fetchedTracks = await api.fetchTracks(projectId);
 
       setTracks(fetchedTracks);
-      initTracks(fetchedTracks);
+
+      // Determine which tracks to actually play:
+      // If remix tracks exist, find the latest iteration and only play those.
+      // Otherwise play the original stems.
+      const remixed = fetchedTracks.filter((t) => t.type === "processed" || t.type === "generated");
+      const stems = fetchedTracks.filter((t) => t.type === "stem" || t.type === "original");
+
+      let playableTracks: Track[];
+      if (remixed.length > 0) {
+        const maxIter = Math.max(...remixed.map((t) => t.iteration));
+        playableTracks = remixed.filter((t) => t.iteration === maxIter);
+      } else {
+        playableTracks = stems;
+      }
+
+      initTracks(playableTracks);
 
       // Stop any existing playback before loading new audio
-      audioEngine.stop();
+      audioEngine.dispose();
 
       await Promise.all(
-        fetchedTracks.map((track) =>
+        playableTracks.map((track) =>
           audioEngine.loadTrack(
             track.id,
             api.getAudioUrl(projectId, track.id),
@@ -71,9 +86,14 @@ export default function DAWLayout({ project }: DAWLayoutProps) {
     // Pipeline store will update via WebSocket; project page handles status polling
   }, []);
 
-  // Group tracks by type for visual separation
+  // Determine which tracks are actually loaded in the audio engine
+  const allRemixed = tracks.filter((t) => t.type === "processed" || t.type === "generated");
+  const hasRemix = allRemixed.length > 0;
+  const maxIter = hasRemix ? Math.max(...allRemixed.map((t) => t.iteration)) : -1;
+
+  // Show only the latest iteration's remix tracks, or stems if no remix
   const stemTracks = tracks.filter((t) => t.type === "stem" || t.type === "original");
-  const remixTracks = tracks.filter((t) => t.type === "processed" || t.type === "generated");
+  const remixTracks = allRemixed.filter((t) => t.iteration === maxIter);
 
   if (loading) {
     return (
@@ -111,34 +131,34 @@ export default function DAWLayout({ project }: DAWLayoutProps) {
 
       {/* Track list */}
       <div className="flex flex-col">
-        {/* Original / stem tracks */}
-        {stemTracks.length > 0 && (
+        {/* Remixed tracks (shown first when present) */}
+        {remixTracks.length > 0 && (
           <>
-            {remixTracks.length > 0 && (
-              <div className="flex items-center gap-2 bg-zinc-950/40 px-4 py-1.5">
-                <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-600">
-                  Original Stems
-                </span>
-              </div>
-            )}
+            <div className="flex items-center gap-2 bg-zinc-950/40 px-4 py-1.5">
+              <span className="text-[10px] font-semibold uppercase tracking-widest text-violet-400">
+                Remix (iteration {maxIter + 1})
+              </span>
+            </div>
             <div className="flex flex-col divide-y-0">
-              {stemTracks.map((track) => (
+              {remixTracks.map((track) => (
                 <TrackRow key={track.id} track={track} projectId={project.id} />
               ))}
             </div>
           </>
         )}
 
-        {/* Processed / generated tracks */}
-        {remixTracks.length > 0 && (
+        {/* Original stem tracks */}
+        {stemTracks.length > 0 && (
           <>
-            <div className="flex items-center gap-2 border-t border-zinc-800 bg-zinc-950/40 px-4 py-1.5">
-              <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-600">
-                Remixed Tracks
-              </span>
-            </div>
-            <div className="flex flex-col divide-y-0">
-              {remixTracks.map((track) => (
+            {remixTracks.length > 0 && (
+              <div className="flex items-center gap-2 border-t border-zinc-800 bg-zinc-950/40 px-4 py-1.5">
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-600">
+                  Original Stems (not playing)
+                </span>
+              </div>
+            )}
+            <div className={["flex flex-col divide-y-0", hasRemix ? "opacity-40 pointer-events-none" : ""].join(" ")}>
+              {stemTracks.map((track) => (
                 <TrackRow key={track.id} track={track} projectId={project.id} />
               ))}
             </div>

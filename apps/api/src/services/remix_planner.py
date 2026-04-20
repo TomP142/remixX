@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 from typing import Any
 
@@ -33,7 +32,9 @@ except ImportError:
     ANTHROPIC_AVAILABLE = False
     logger.warning("anthropic not installed — remix planner running in MOCK mode")
 
-ANTHROPIC_API_KEY: str | None = os.environ.get("ANTHROPIC_API_KEY")
+from src.core.config import settings as _settings
+
+ANTHROPIC_API_KEY: str | None = _settings.ANTHROPIC_API_KEY
 USE_REAL_LLM: bool = ANTHROPIC_AVAILABLE and bool(ANTHROPIC_API_KEY)
 
 # ---------------------------------------------------------------------------
@@ -41,6 +42,60 @@ USE_REAL_LLM: bool = ANTHROPIC_AVAILABLE and bool(ANTHROPIC_API_KEY)
 # ---------------------------------------------------------------------------
 
 _GENRE_HEURISTICS: dict[str, dict[str, Any]] = {
+    "hardstyle": {
+        "aliases": ["hard style", "rawstyle", "euphoric hardstyle"],
+        "target_bpm": 150.0,
+        "genre_label": "hardstyle",
+        "per_stem": {
+            "vocals": {
+                "effects": [
+                    {"type": "reverb", "params": {"room_size": 0.7, "wet": 0.3}},
+                    {"type": "eq", "params": {"low_cut": 200, "high_boost": 3.0}},
+                ],
+                "volume_db": -2.0,
+                "time_stretch": True,
+                "pitch_shift_semitones": 0,
+            },
+            "drums": {
+                "effects": [
+                    {"type": "compressor", "params": {"threshold": -10, "ratio": 10.0}},
+                    {"type": "distortion", "params": {"drive": 0.4}},
+                    {"type": "eq", "params": {"low_cut": 40, "high_boost": 5.0}},
+                ],
+                "volume_db": 4.0,
+                "time_stretch": True,
+                "pitch_shift_semitones": 0,
+            },
+            "bass": {
+                "effects": [
+                    {"type": "distortion", "params": {"drive": 0.6}},
+                    {"type": "compressor", "params": {"threshold": -12, "ratio": 8.0}},
+                    {"type": "eq", "params": {"low_cut": 30, "high_boost": 2.0}},
+                ],
+                "volume_db": 3.0,
+                "time_stretch": True,
+                "pitch_shift_semitones": 0,
+            },
+            "other": {
+                "effects": [
+                    {"type": "reverb", "params": {"room_size": 0.6, "wet": 0.25}},
+                    {"type": "distortion", "params": {"drive": 0.2}},
+                ],
+                "volume_db": -3.0,
+                "time_stretch": True,
+                "pitch_shift_semitones": 0,
+            },
+        },
+        "generate_parts": [
+            {
+                "name": "hardstyle_kick",
+                "prompt": "hardstyle reverse bass kick pattern, 150 BPM, punchy distorted kicks, euphoric hardstyle",
+                "duration_seconds": 30.0,
+                "volume_db": 3.0,
+                "melody_conditioning_stem": None,
+            }
+        ],
+    },
     "drum and bass": {
         "aliases": ["dnb", "drum & bass", "drum n bass", "liquid dnb", "neurofunk"],
         "target_bpm": 174.0,

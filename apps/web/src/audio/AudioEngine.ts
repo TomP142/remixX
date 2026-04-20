@@ -43,8 +43,9 @@ class AudioEngine {
     // Tear down existing nodes for this track if reloading
     const existing = this.tracks.get(id);
     if (existing) {
+      existing.audio.onerror = null;
       existing.audio.pause();
-      existing.audio.src = "";
+      existing.audio.removeAttribute("src");
       existing.source.disconnect();
       existing.gain.disconnect();
       existing.panner.disconnect();
@@ -87,7 +88,17 @@ class AudioEngine {
       }, { once: true });
 
       audio.addEventListener("error", () => {
-        console.error(`AudioEngine: failed to load track ${id}:`, audio.error);
+        const err = audio.error;
+        // code 4 = MEDIA_ERR_SRC_NOT_SUPPORTED (actual failure)
+        // other codes or empty errors during buffering can be ignored
+        if (err?.code === 4) {
+          console.error(
+            `AudioEngine: failed to load track ${id}:`,
+            `code=${err.code} message="${err.message}"`
+          );
+        } else {
+          console.warn(`AudioEngine: transient load error for track ${id}, may recover`);
+        }
         resolve(); // Don't block other tracks
       }, { once: true });
 
@@ -251,7 +262,11 @@ class AudioEngine {
   dispose(): void {
     this.stop();
     for (const track of this.tracks.values()) {
-      track.audio.src = "";
+      // Remove event listeners before clearing src to avoid spurious error events
+      track.audio.onerror = null;
+      track.audio.pause();
+      track.audio.removeAttribute("src");
+      track.audio.load(); // reset the element
       track.source.disconnect();
       track.gain.disconnect();
       track.panner.disconnect();
